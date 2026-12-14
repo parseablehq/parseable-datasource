@@ -23,6 +23,7 @@ import {
   QueryEditorMode,
   Dataset,
   HomeResponse,
+  AboutResponse,
   StreamSchemaResponse,
   StreamInfoResponse,
   SchemaFields,
@@ -41,6 +42,7 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
   headers: any;
   defaultEditorMode: QueryEditorMode;
   private readonly pdcEnabled: boolean;
+  private ossEditionPromise?: Promise<boolean>;
   constructor(instanceSettings: DataSourceInstanceSettings<MyDataSourceOptions>) {
     super(instanceSettings);
     this.url = instanceSettings.url === undefined ? '' : instanceSettings.url;
@@ -96,8 +98,13 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
         return;
       }
 
-      const calls: Array<Promise<DataFrame | DataFrame[]>> = validTargets.map((target) => {
+      const calls: Array<Promise<DataFrame | DataFrame[]>> = validTargets.map(async (target) => {
         if (target.queryLanguage === 'promql') {
+          if (await this.isOssEdition()) {
+            throw new Error(
+              'PromQL is unavailable in Parseable OSS. Edit this query and replace it with a SQL query.'
+            );
+          }
           // Record the raw (pre-interpolation) query for history completions.
           recordPromqlQuery(this.uid, target.queryText || '');
           return this.executePromQLQuery(target, start, end, options);
@@ -162,6 +169,11 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
   async metricFindQuery(query: string | PromVariableQuery, options?: any): Promise<MetricFindValue[]> {
     // Typed PromQL variable query (Phase 4)
     if (query && typeof query === 'object' && 'qryType' in query) {
+      if (await this.isOssEdition()) {
+        throw new Error(
+          'PromQL template variables are unavailable in Parseable OSS. Edit this variable and use a SQL query.'
+        );
+      }
       return this.promVariableFindQuery(query, options);
     }
     const queryStr = typeof query === 'string' ? query : '';
@@ -813,6 +825,24 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
         catchError(() => of([] as Dataset[]))
       )
     );
+  }
+
+  /** OSS does not expose Prometheus-compatible query and metadata APIs. */
+  async isOssEdition(): Promise<boolean> {
+    if (!this.ossEditionPromise) {
+      this.ossEditionPromise = lastValueFrom(
+        this.doFetch<AboutResponse>({
+          url: this.url + '/api/v1/about',
+          method: 'GET',
+        }).pipe(
+          // PromQL APIs are Enterprise-only. Missing/unknown plans must use
+          // the safe OSS path rather than calling unavailable endpoints.
+          map((response) => response.data?.license?.plan?.toUpperCase() !== 'ENTERPRISE'),
+          catchError(() => of(true))
+        )
+      );
+    }
+    return this.ossEditionPromise;
   }
 
   async getStreamInfo(streamName: string): Promise<StreamInfoResponse> {

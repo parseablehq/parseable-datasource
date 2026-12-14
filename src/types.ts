@@ -198,6 +198,12 @@ export interface HomeResponse {
   datasets?: Dataset[];
 }
 
+export interface AboutResponse {
+  license?: {
+    plan?: string;
+  };
+}
+
 export type QueryEditorMode = 'code' | 'builder' | 'monitor' | 'promql';
 
 /**

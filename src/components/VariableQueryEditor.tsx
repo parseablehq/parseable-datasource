@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { SelectableValue } from '@grafana/data';
-import { AsyncSelect, InlineField, Input, Select } from '@grafana/ui';
+import type { SelectableValue } from '@grafana/data';
+import { Alert, AsyncSelect, InlineField, Input, Select } from '@grafana/ui';
 
-import { DataSource } from '../datasource';
+import type { DataSource } from '../datasource';
 import { PromVariableQuery, PromVariableQueryType } from '../types';
 
 interface Props {
   query: PromVariableQuery | string;
-  onChange: (query: PromVariableQuery, definition: string) => void;
+  onChange: (query: PromVariableQuery | string, definition: string) => void;
   datasource: DataSource;
 }
 
@@ -44,11 +44,22 @@ function buildDefinition(q: PromVariableQuery): string {
 
 export const VariableQueryEditor = ({ query, onChange, datasource }: Props) => {
   const [state, setState] = useState<PromVariableQuery>(() => toTyped(query));
+  const [sqlQuery, setSqlQuery] = useState(typeof query === 'string' ? query : '');
+  const [isOssEdition, setIsOssEdition] = useState<boolean | undefined>();
   const [labelOptions, setLabelOptions] = useState<Array<SelectableValue<string>>>([]);
   const [metricOptions, setMetricOptions] = useState<Array<SelectableValue<string>>>([]);
 
+  useEffect(() => {
+    datasource.isOssEdition().then(setIsOssEdition);
+  }, [datasource]);
+
   // Load label names + metric names when stream changes, to power pickers.
   useEffect(() => {
+    if (isOssEdition !== false) {
+      setLabelOptions([]);
+      setMetricOptions([]);
+      return;
+    }
     const stream = state.stream;
     if (!stream) {
       setLabelOptions([]);
@@ -75,7 +86,7 @@ export const VariableQueryEditor = ({ query, onChange, datasource }: Props) => {
         ])
       )
       .catch(() => setMetricOptions([]));
-  }, [state.stream, datasource]);
+  }, [state.stream, datasource, isOssEdition]);
 
   const loadStreamOptions = useCallback(() => {
     return datasource
@@ -101,6 +112,31 @@ export const VariableQueryEditor = ({ query, onChange, datasource }: Props) => {
     },
     [state, onChange]
   );
+
+  if (isOssEdition === true) {
+    const wasPromqlVariable = typeof query === 'object';
+    return (
+      <>
+        {wasPromqlVariable && (
+          <Alert title="PromQL variable unavailable in Parseable OSS" severity="warning">
+            Replace this saved PromQL variable with a SQL query.
+          </Alert>
+        )}
+        <InlineField label="SQL query" labelWidth={20} tooltip="SQL query used to populate variable values">
+          <Input
+            width={60}
+            value={sqlQuery}
+            placeholder={'SELECT DISTINCT "field" FROM "dataset"'}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setSqlQuery(value);
+              onChange(value, value);
+            }}
+          />
+        </InlineField>
+      </>
+    );
+  }
 
   return (
     <>

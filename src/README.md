@@ -12,11 +12,23 @@ This data source plugin allows you to query, search and visualize telemetry data
 
 - Add Parseable as a data source at the data source configuration page.
 
-- Configure the data source specifying URL and port like [https://demo.parseable.com:443](https://demo.parseable.com:443). Parseable supports basic auth currently, so toggle the "Basic Auth" option under "Auth" section and enter the username and password under "Basic Auth Details" section. For Parseable demo server use `parseable` as both, username and password.
+- Configure the data source URL, for example [https://demo.parseable.com](https://demo.parseable.com).
+
+- Configure authentication using either of these options:
+  - Enable **Basic auth** and enter your Parseable username and password.
+  - Under **Custom HTTP Headers**, add an `Authorization` header with the value `Bearer <api-key>`, replacing `<api-key>` with your Parseable API key.
 
 - Push the `Save and Test` button, if there is an error message, check the credentials and connection.
 
 ![config](https://raw.githubusercontent.com/parseablehq/parseable-datasource/main/src/img/configuration.png)
+
+## Private Data Source Connect (PDC)
+
+The plugin supports querying a Parseable server in a private network from Grafana Cloud using [Private Data Source Connect](https://grafana.com/docs/grafana-cloud/observe-and-act/connect-externally-hosted/private-data-source-connect/).
+
+After configuring a PDC network and agent in Grafana Cloud, edit the Parseable data source, use the private Parseable URL, enable **Secure SOCKS Proxy**, and select the appropriate PDC network. Save and test the data source to verify connectivity.
+
+PDC is a Grafana Cloud feature. The option is shown only when Grafana enables the `secureSocksDSProxyEnabled` feature toggle.
 
 ## Usage
 
