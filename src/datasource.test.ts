@@ -18,23 +18,30 @@ describe('Parseable edition guards', () => {
     return Object.create(DataSource.prototype) as DataSource;
   }
 
-  it.each([
-    [{ license: { plan: 'OSS' } }, true],
-    [{ license: { plan: 'Enterprise' } }, false],
-    [{ license: { plan: 'enterprise' } }, false],
-    [{ license: { plan: 'EnterpriseSelfHosted' } }, false],
-    [{ license: {} }, true],
-    [{}, true],
-  ])('classifies about response %p as OSS=%p', async (about, expected) => {
+  it('classifies a successful PromQL probe as Enterprise and caches it', async () => {
     const datasource = bareDataSource() as any;
-    datasource.doFetch = jest.fn(() => of({ data: about }));
+    datasource.doFetch = jest.fn(() => of({ data: {} }));
 
-    await expect(datasource.isOssEdition()).resolves.toBe(expected);
+    await expect(datasource.isOssEdition()).resolves.toBe(false);
     await datasource.isOssEdition();
     expect(datasource.doFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('defaults to OSS when the about request fails', async () => {
+  it('classifies a missing PromQL route as OSS', async () => {
+    const datasource = bareDataSource() as any;
+    datasource.doFetch = jest.fn(() => throwError(() => ({ status: 404 })));
+
+    await expect(datasource.isOssEdition()).resolves.toBe(true);
+  });
+
+  it('classifies a non-404 PromQL response as Enterprise', async () => {
+    const datasource = bareDataSource() as any;
+    datasource.doFetch = jest.fn(() => throwError(() => ({ status: 400 })));
+
+    await expect(datasource.isOssEdition()).resolves.toBe(false);
+  });
+
+  it('defaults to OSS when the PromQL probe cannot connect', async () => {
     const datasource = bareDataSource() as any;
     datasource.doFetch = jest.fn(() => throwError(() => new Error('unavailable')));
 

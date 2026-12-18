@@ -16,23 +16,18 @@ func TestIsOSSEdition(t *testing.T) {
 	tests := []struct {
 		name    string
 		status  int
-		body    string
 		wantOSS bool
 	}{
-		{name: "enterprise", status: http.StatusOK, body: `{"license":{"plan":"Enterprise"}}`, wantOSS: false},
-		{name: "enterprise self hosted", status: http.StatusOK, body: `{"license":{"plan":"EnterpriseSelfHosted"}}`, wantOSS: false},
-		{name: "oss", status: http.StatusOK, body: `{"license":{"plan":"OSS"}}`, wantOSS: true},
-		{name: "missing plan", status: http.StatusOK, body: `{"license":{}}`, wantOSS: true},
-		{name: "unknown plan", status: http.StatusOK, body: `{"license":{"plan":"Cloud"}}`, wantOSS: true},
-		{name: "malformed response", status: http.StatusOK, body: `{`, wantOSS: true},
-		{name: "server error", status: http.StatusInternalServerError, body: ``, wantOSS: true},
+		{name: "route exists", status: http.StatusOK, wantOSS: false},
+		{name: "route exists but request invalid", status: http.StatusBadRequest, wantOSS: false},
+		{name: "route missing", status: http.StatusNotFound, wantOSS: true},
+		{name: "route server error", status: http.StatusInternalServerError, wantOSS: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tt.status)
-				_, _ = w.Write([]byte(tt.body))
 			}))
 			defer server.Close()
 
@@ -51,7 +46,7 @@ func TestIsOSSEditionCachesResult(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
-		_, _ = w.Write([]byte(`{"license":{"plan":"Enterprise"}}`))
+		w.WriteHeader(http.StatusBadRequest)
 	}))
 	defer server.Close()
 
@@ -62,15 +57,15 @@ func TestIsOSSEditionCachesResult(t *testing.T) {
 	datasource.isOSSEdition(context.Background())
 	datasource.isOSSEdition(context.Background())
 	if calls.Load() != 1 {
-		t.Fatalf("about endpoint called %d times, want 1", calls.Load())
+		t.Fatalf("PromQL endpoint called %d times, want 1", calls.Load())
 	}
 }
 
 func TestQueryRejectsPromQLOnOSSBeforePrometheusRequest(t *testing.T) {
 	var prometheusCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/about" {
-			_, _ = w.Write([]byte(`{"license":{"plan":"OSS"}}`))
+		if r.URL.Path == "/prometheus/api/v1/query" {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		prometheusCalls.Add(1)
@@ -98,8 +93,8 @@ func TestQueryAllowsPromQLOnEnterprise(t *testing.T) {
 	var prometheusCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/about":
-			_, _ = w.Write([]byte(`{"license":{"plan":"Enterprise"}}`))
+		case "/prometheus/api/v1/query":
+			w.WriteHeader(http.StatusBadRequest)
 		case "/prometheus/api/v1/query_range":
 			prometheusCalls.Add(1)
 			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]}}`))

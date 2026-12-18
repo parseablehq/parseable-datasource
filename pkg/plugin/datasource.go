@@ -73,17 +73,17 @@ func (d *Datasource) Dispose() {
 	d.httpClient.CloseIdleConnections()
 }
 
-// isOSSEdition returns false only when Parseable explicitly reports an
-// Enterprise license. Errors and unknown/missing plans safely fall back to
-// OSS because PromQL endpoints are not available there.
+// isOSSEdition detects whether the PromQL route exists. OSS returns 404;
+// Enterprise may return another status (for example 400 without query params).
+// Transport failures safely fall back to OSS.
 func (d *Datasource) isOSSEdition(ctx context.Context) bool {
 	d.editionOnce.Do(func() {
 		d.ossEdition = true
-		aboutURL, err := url2.JoinPath(d.settings.URL, "/api/v1/about")
+		promqlURL, err := url2.JoinPath(d.settings.URL, "/prometheus/api/v1/query")
 		if err != nil {
 			return
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, aboutURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, promqlURL, nil)
 		if err != nil {
 			return
 		}
@@ -92,14 +92,7 @@ func (d *Datasource) isOSSEdition(ctx context.Context) bool {
 			return
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return
-		}
-		var about aboutResponse
-		if json.NewDecoder(resp.Body).Decode(&about) != nil {
-			return
-		}
-		d.ossEdition = !strings.HasPrefix(strings.ToLower(about.License.Plan), "enterprise")
+		d.ossEdition = resp.StatusCode == http.StatusNotFound
 	})
 	return d.ossEdition
 }
