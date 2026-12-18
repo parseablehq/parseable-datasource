@@ -24,7 +24,6 @@ import {
   QueryEditorMode,
   Dataset,
   HomeResponse,
-  AboutResponse,
   StreamSchemaResponse,
   StreamInfoResponse,
   SchemaFields,
@@ -839,14 +838,14 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
   async isOssEdition(): Promise<boolean> {
     if (!this.ossEditionPromise) {
       this.ossEditionPromise = lastValueFrom(
-        this.doFetch<AboutResponse>({
-          url: this.url + '/api/v1/about',
+        this.doFetch({
+          // No query parameters needed: only route availability matters.
+          // Enterprise may return 400, while OSS returns 404.
+          url: this.url + '/prometheus/api/v1/query',
           method: 'GET',
         }).pipe(
-          // PromQL APIs are Enterprise-only. Missing/unknown plans must use
-          // the safe OSS path rather than calling unavailable endpoints.
-          map((response) => !response.data?.license?.plan?.toUpperCase().startsWith('ENTERPRISE')),
-          catchError(() => of(true))
+          map(() => false),
+          catchError((err) => of(err?.status === 404 || err?.status === undefined))
         )
       );
     }

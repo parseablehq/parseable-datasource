@@ -21,12 +21,6 @@ type parseableQueryRequest struct {
 	EndTime   time.Time `json:"endTime"`
 }
 
-type aboutResponse struct {
-	License struct {
-		Plan string `json:"plan"`
-	} `json:"license"`
-}
-
 // ---------------------------------------------------------------------------
 // Prometheus-compatible response decoding (used by the PromQL query path)
 // ---------------------------------------------------------------------------
