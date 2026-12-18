@@ -1,7 +1,9 @@
 /**
- * Per-datasource PromQL query history, persisted in localStorage.
+ * Per-datasource PromQL query history, persisted in Grafana user storage.
  * Surfaces recent queries as suggestions in the Monaco completion provider.
  */
+
+import type { UserStorage } from '@grafana/data';
 
 const MAX_ENTRIES = 10;
 const STORAGE_PREFIX = 'parseable-datasource:promql-history:';
@@ -10,9 +12,9 @@ function storageKey(dsUid: string): string {
   return STORAGE_PREFIX + dsUid;
 }
 
-function safeRead(key: string): string[] {
+async function safeRead(storage: UserStorage, key: string): Promise<string[]> {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    const raw = await storage.getItem(key);
     if (!raw) {
       return [];
     }
@@ -26,47 +28,39 @@ function safeRead(key: string): string[] {
   }
 }
 
-function safeWrite(key: string, value: string[]): void {
+async function safeWrite(storage: UserStorage, key: string, value: string[]): Promise<void> {
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(key, JSON.stringify(value));
-    }
+    await storage.setItem(key, JSON.stringify(value));
   } catch {
-    /* quota / private-mode / SSR — silently skip. */
+    /* User storage unavailable — history must not block querying. */
   }
 }
 
-export function getPromqlHistory(dsUid: string): string[] {
+export async function getPromqlHistory(storage: UserStorage, dsUid: string): Promise<string[]> {
   if (!dsUid) {
     return [];
   }
-  return safeRead(storageKey(dsUid));
+  return safeRead(storage, storageKey(dsUid));
 }
 
 /**
  * Push a query to the front of history; dedupe (move-to-front), trim to
  * MAX_ENTRIES. No-op on blank queries.
  */
-export function recordPromqlQuery(dsUid: string, query: string): void {
+export async function recordPromqlQuery(storage: UserStorage, dsUid: string, query: string): Promise<void> {
   if (!dsUid || !query || !query.trim()) {
     return;
   }
   const trimmed = query.trim();
   const key = storageKey(dsUid);
-  const current = safeRead(key);
+  const current = await safeRead(storage, key);
   const deduped = [trimmed, ...current.filter((q) => q !== trimmed)].slice(0, MAX_ENTRIES);
-  safeWrite(key, deduped);
+  await safeWrite(storage, key, deduped);
 }
 
-export function clearPromqlHistory(dsUid: string): void {
+export async function clearPromqlHistory(storage: UserStorage, dsUid: string): Promise<void> {
   if (!dsUid) {
     return;
   }
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(storageKey(dsUid));
-    }
-  } catch {
-    /* ignore */
-  }
+  await safeWrite(storage, storageKey(dsUid), []);
 }

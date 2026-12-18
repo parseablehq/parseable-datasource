@@ -5,7 +5,7 @@ This data source plugin allows you to query and visualize log data stored in Par
 ## Pre-requisites
 
 - [Parseable server](https://github.com/parseablehq/parseable) setup and receiving logs from your application. Read more on [Parseable documentation](https://www.parseable.com/docs/get-started).
-- Grafana installed and running. Read more on [Grafana documentation](https://grafana.com/docs/grafana/latest/installation/).
+- Grafana 11.5 or later installed and running. Read more on [Grafana documentation](https://grafana.com/docs/grafana/latest/installation/).
 
 ## Installation & Usage
 

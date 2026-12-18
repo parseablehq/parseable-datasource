@@ -13,6 +13,7 @@ import {
   MultiSelect,
 } from '@grafana/ui';
 import type { Monaco } from '@grafana/ui';
+import { usePluginUserStorage } from '@grafana/runtime';
 import { DataSource } from '../datasource';
 import {
   SchemaFields,
@@ -218,6 +219,12 @@ const EXPLORE_NON_METRICS_MODE_OPTIONS = [
 
 export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQuery, query, app, range: timeRange }) => {
   const styles = useStyles2(getStyles);
+  const userStorage = usePluginUserStorage();
+
+  useEffect(() => {
+    datasource.setPromqlHistoryStorage(userStorage);
+    return () => datasource.setPromqlHistoryStorage(undefined);
+  }, [datasource, userStorage]);
 
   const isAlerting = app === CoreApp.UnifiedAlerting || app === CoreApp.CloudAlerting;
   // Dashboard panel (including the edit view) is where we surface our own
@@ -662,18 +669,25 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
       setPromqlCompletionContext(null);
       return;
     }
-    setPromqlCompletionContext({
-      streamName,
-      metricNames: promMetricNames,
-      metricMetadata,
-      labels: promLabels,
-      datasource,
-      history: getPromqlHistory(datasource.uid),
+    let cancelled = false;
+    getPromqlHistory(userStorage, datasource.uid).then((history) => {
+      if (!cancelled) {
+        setPromqlCompletionContext({
+          streamName,
+          metricNames: promMetricNames,
+          metricMetadata,
+          labels: promLabels,
+          datasource,
+          history,
+        });
+      }
     });
-    // Re-read history when the user's query text commits (queries are
-    // recorded during `datasource.query()` on Run). Reading on every
-    // invocation of this effect is fine — it's synchronous localStorage.
-  }, [selectedStream?.value, promMetricNames, promLabels, metricMetadata, datasource, query.queryText]);
+    // Re-read history when query text commits; queries are recorded during
+    // `datasource.query()` on Run.
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStream?.value, promMetricNames, promLabels, metricMetadata, datasource, query.queryText, userStorage]);
 
   // SQL Monaco completion provider reads from a module-scope holder. Push
   // the current stream + schema in so column/table suggestions track the

@@ -99,7 +99,7 @@ func (d *Datasource) isOSSEdition(ctx context.Context) bool {
 		if json.NewDecoder(resp.Body).Decode(&about) != nil {
 			return
 		}
-		d.ossEdition = !strings.EqualFold(about.License.Plan, "enterprise")
+		d.ossEdition = !strings.HasPrefix(strings.ToLower(about.License.Plan), "enterprise")
 	})
 	return d.ossEdition
 }

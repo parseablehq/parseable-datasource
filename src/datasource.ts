@@ -12,6 +12,7 @@ import {
   FieldType,
   guessFieldTypeFromValue,
   MetricFindValue,
+  UserStorage,
 } from '@grafana/data';
 import { lastValueFrom, of, Observable } from 'rxjs';
 import { catchError, map, mergeMap } from 'rxjs/operators';
@@ -43,12 +44,17 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
   defaultEditorMode: QueryEditorMode;
   private readonly pdcEnabled: boolean;
   private ossEditionPromise?: Promise<boolean>;
+  private promqlHistoryStorage?: UserStorage;
   constructor(instanceSettings: DataSourceInstanceSettings<MyDataSourceOptions>) {
     super(instanceSettings);
     this.url = instanceSettings.url === undefined ? '' : instanceSettings.url;
     this.withCredentials = instanceSettings.withCredentials !== undefined;
     this.defaultEditorMode = instanceSettings.jsonData?.defaultEditorMode ?? 'builder';
     this.pdcEnabled = Boolean(instanceSettings.jsonData?.enableSecureSocksProxy);
+  }
+
+  setPromqlHistoryStorage(storage?: UserStorage): void {
+    this.promqlHistoryStorage = storage;
   }
 
   async doRequest(query: MyQuery) {
@@ -106,7 +112,9 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
             );
           }
           // Record the raw (pre-interpolation) query for history completions.
-          recordPromqlQuery(this.uid, target.queryText || '');
+          if (this.promqlHistoryStorage) {
+            await recordPromqlQuery(this.promqlHistoryStorage, this.uid, target.queryText || '');
+          }
           return this.executePromQLQuery(target, start, end, options);
         }
 
@@ -837,7 +845,7 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
         }).pipe(
           // PromQL APIs are Enterprise-only. Missing/unknown plans must use
           // the safe OSS path rather than calling unavailable endpoints.
-          map((response) => response.data?.license?.plan?.toUpperCase() !== 'ENTERPRISE'),
+          map((response) => !response.data?.license?.plan?.toUpperCase().startsWith('ENTERPRISE')),
           catchError(() => of(true))
         )
       );

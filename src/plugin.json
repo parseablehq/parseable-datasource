@@ -45,7 +45,7 @@
     }
   ],
   "dependencies": {
-    "grafanaDependency": ">=10.0.0",
+    "grafanaDependency": ">=11.5.0",
     "plugins": []
   }
 }

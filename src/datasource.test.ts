@@ -22,6 +22,7 @@ describe('Parseable edition guards', () => {
     [{ license: { plan: 'OSS' } }, true],
     [{ license: { plan: 'Enterprise' } }, false],
     [{ license: { plan: 'enterprise' } }, false],
+    [{ license: { plan: 'EnterpriseSelfHosted' } }, false],
     [{ license: {} }, true],
     [{}, true],
   ])('classifies about response %p as OSS=%p', async (about, expected) => {

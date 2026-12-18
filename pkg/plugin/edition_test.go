@@ -20,6 +20,7 @@ func TestIsOSSEdition(t *testing.T) {
 		wantOSS bool
 	}{
 		{name: "enterprise", status: http.StatusOK, body: `{"license":{"plan":"Enterprise"}}`, wantOSS: false},
+		{name: "enterprise self hosted", status: http.StatusOK, body: `{"license":{"plan":"EnterpriseSelfHosted"}}`, wantOSS: false},
 		{name: "oss", status: http.StatusOK, body: `{"license":{"plan":"OSS"}}`, wantOSS: true},
 		{name: "missing plan", status: http.StatusOK, body: `{"license":{}}`, wantOSS: true},
 		{name: "unknown plan", status: http.StatusOK, body: `{"license":{"plan":"Cloud"}}`, wantOSS: true},
