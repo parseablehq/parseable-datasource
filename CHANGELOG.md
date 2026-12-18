@@ -4,6 +4,7 @@
 
 [Full Changelog](https://github.com/parseablehq/parseable-datasource/compare/v2.1.3...v2.1.4)
 
+- fix: update Go toolchain and dependencies for vulnerability checks [\#71](https://github.com/parseablehq/parseable-datasource/pull/71) ([praveen5959](https://github.com/praveen5959))
 - chore\(deps\): upgrade vulnerable and outdated dependencies [\#70](https://github.com/parseablehq/parseable-datasource/pull/70) ([praveen5959](https://github.com/praveen5959))
 - chore: prepare v2.1.4 release [\#69](https://github.com/parseablehq/parseable-datasource/pull/69) ([praveen5959](https://github.com/praveen5959))
 - refactor: detect PromQL support from API availability [\#68](https://github.com/parseablehq/parseable-datasource/pull/68) ([praveen5959](https://github.com/praveen5959))
