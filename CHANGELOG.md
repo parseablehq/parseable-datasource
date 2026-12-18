@@ -1,5 +1,14 @@
 # Changelog
 
+## [v2.1.4](https://github.com/parseablehq/parseable-datasource/tree/v2.1.4) (2026-12-18)
+
+[Full Changelog](https://github.com/parseablehq/parseable-datasource/compare/v2.1.3...v2.1.4)
+
+- chore\(deps\): upgrade vulnerable and outdated dependencies [\#70](https://github.com/parseablehq/parseable-datasource/pull/70) ([praveen5959](https://github.com/praveen5959))
+- chore: prepare v2.1.4 release [\#69](https://github.com/parseablehq/parseable-datasource/pull/69) ([praveen5959](https://github.com/praveen5959))
+- refactor: detect PromQL support from API availability [\#68](https://github.com/parseablehq/parseable-datasource/pull/68) ([praveen5959](https://github.com/praveen5959))
+- feat: add OSS gate with SQL metrics flow and update datasource documentation [\#67](https://github.com/parseablehq/parseable-datasource/pull/67) ([praveen5959](https://github.com/praveen5959))
+
 ## [v2.1.3](https://github.com/parseablehq/parseable-datasource/tree/v2.1.3) (2026-11-16)
 
 [Full Changelog](https://github.com/parseablehq/parseable-datasource/compare/v2.1.2...v2.1.3)
