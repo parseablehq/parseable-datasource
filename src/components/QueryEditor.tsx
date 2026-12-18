@@ -3,6 +3,7 @@ import { css } from '@emotion/css';
 import { CoreApp, GrafanaTheme2, QueryEditorProps, SelectableValue } from '@grafana/data';
 import {
   AsyncSelect,
+  Alert,
   Button,
   CodeEditor,
   InlineField,
@@ -12,6 +13,7 @@ import {
   MultiSelect,
 } from '@grafana/ui';
 import type { Monaco } from '@grafana/ui';
+import { usePluginUserStorage } from '@grafana/runtime';
 import { DataSource } from '../datasource';
 import {
   SchemaFields,
@@ -217,6 +219,12 @@ const EXPLORE_NON_METRICS_MODE_OPTIONS = [
 
 export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQuery, query, app, range: timeRange }) => {
   const styles = useStyles2(getStyles);
+  const userStorage = usePluginUserStorage();
+
+  useEffect(() => {
+    datasource.setPromqlHistoryStorage(userStorage);
+    return () => datasource.setPromqlHistoryStorage(undefined);
+  }, [datasource, userStorage]);
 
   const isAlerting = app === CoreApp.UnifiedAlerting || app === CoreApp.CloudAlerting;
   // Dashboard panel (including the edit view) is where we surface our own
@@ -251,16 +259,19 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
   const [schemaFields, setSchemaFields] = useState<SchemaFields[]>([]);
   const [stats, setStats] = useState<StreamStatsResponse>({});
   const [telemetryType, setTelemetryType] = useState<string | undefined>();
+  const [isOssEdition, setIsOssEdition] = useState<boolean | undefined>();
   const isMetricsStream = telemetryType === 'metrics';
-  // Toggle value clamped by telemetry: metrics streams allow Builder/PromQL,
-  // logs/traces allow Builder/SQL. A stored mode that doesn't fit the current
+  const usesPromqlFlow = isMetricsStream && isOssEdition === false;
+  // Toggle value clamped by telemetry and edition: Enterprise metrics streams
+  // allow Builder/PromQL. OSS metrics, logs, and traces use Builder/SQL.
+  // A stored mode that doesn't fit the current
   // stream falls back to Builder so the UI never shows an editor for a mode
   // the dataset cannot serve.
   const editorMode: QueryEditorMode = isAlerting
     ? 'monitor'
-    : rawEditorMode === 'promql' && isMetricsStream
+    : rawEditorMode === 'promql' && usesPromqlFlow
     ? 'promql'
-    : rawEditorMode === 'code' && !isMetricsStream
+    : rawEditorMode === 'code' && !usesPromqlFlow
     ? 'code'
     : 'builder';
   const [metricsList, setMetricsList] = useState<MetricInfo[]>([]);
@@ -317,10 +328,14 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
   // Load stream info (schema + stats + info) when stream changes
   useEffect(() => {
     const streamName = selectedStream?.value;
+    let cancelled = false;
     if (streamName) {
-      datasource
-        .getStreamInfo(streamName)
-        .then((result) => {
+      Promise.all([datasource.getStreamInfo(streamName), datasource.isOssEdition()])
+        .then(([result, ossEdition]) => {
+          if (cancelled) {
+            return;
+          }
+          setIsOssEdition(ossEdition);
           if (result.schema?.fields) {
             setSchemaFields(result.schema.fields as SchemaFields[]);
           } else {
@@ -339,7 +354,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
             promOpts.start = Math.floor(timeRange.from.valueOf() / 1000);
             promOpts.end = Math.floor(timeRange.to.valueOf() / 1000);
           }
-          if (tType === 'metrics') {
+          if (tType === 'metrics' && !ossEdition) {
             datasource
               .getMetricNames(streamName)
               .then(setMetricsList)
@@ -364,6 +379,9 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
           }
         })
         .catch(() => {
+          if (cancelled) {
+            return;
+          }
           setSchemaFields([]);
           setStats({});
           setTelemetryType(undefined);
@@ -376,12 +394,16 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
       setSchemaFields([]);
       setStats({});
       setTelemetryType(undefined);
+      setIsOssEdition(undefined);
       setMetricsList([]);
       setPromLabels([]);
       setPromMetricNames([]);
       setPromMetadata({});
     }
-  }, [datasource, selectedStream?.value]);
+    return () => {
+      cancelled = true;
+    };
+  }, [datasource, selectedStream?.value, timeRange]);
 
   // Clear completion caches when stream changes so scoped labels/values
   // fetched via /series don't leak across datasets.
@@ -647,18 +669,25 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
       setPromqlCompletionContext(null);
       return;
     }
-    setPromqlCompletionContext({
-      streamName,
-      metricNames: promMetricNames,
-      metricMetadata,
-      labels: promLabels,
-      datasource,
-      history: getPromqlHistory(datasource.uid),
+    let cancelled = false;
+    getPromqlHistory(userStorage, datasource.uid).then((history) => {
+      if (!cancelled) {
+        setPromqlCompletionContext({
+          streamName,
+          metricNames: promMetricNames,
+          metricMetadata,
+          labels: promLabels,
+          datasource,
+          history,
+        });
+      }
     });
-    // Re-read history when the user's query text commits (queries are
-    // recorded during `datasource.query()` on Run). Reading on every
-    // invocation of this effect is fine — it's synchronous localStorage.
-  }, [selectedStream?.value, promMetricNames, promLabels, metricMetadata, datasource, query.queryText]);
+    // Re-read history when query text commits; queries are recorded during
+    // `datasource.query()` on Run.
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStream?.value, promMetricNames, promLabels, metricMetadata, datasource, query.queryText, userStorage]);
 
   // SQL Monaco completion provider reads from a module-scope holder. Push
   // the current stream + schema in so column/table suggestions track the
@@ -710,13 +739,45 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
     [query, onChange]
   );
 
+  const hasUnsupportedSavedPromql = isOssEdition === true && query.queryLanguage === 'promql';
+
+  const replaceUnsupportedPromqlWithSql = useCallback(() => {
+    if (!selectedStream?.value) {
+      return;
+    }
+    if (isAlerting) {
+      const field = query.monitorField ?? ALL_ROWS_VALUE;
+      const agg = query.monitorAggregate ?? 'COUNT';
+      onChange({
+        ...query,
+        monitorMetricsMode: 'builder',
+        monitorField: field,
+        monitorAggregate: agg,
+        queryText: buildMonitorSql(selectedStream.value, field, agg, query.filters || [], fieldTypeMap),
+        queryLanguage: 'sql',
+      });
+      return;
+    }
+    onChange({
+      ...query,
+      editorMode: 'builder',
+      queryText: buildSqlFromFilters(
+        selectedStream.value,
+        query.filters || [],
+        query.selectedColumns || [],
+        fieldTypeMap
+      ),
+      queryLanguage: 'sql',
+    });
+  }, [isAlerting, selectedStream?.value, query, fieldTypeMap, onChange]);
+
   // Metrics-dataset alert in Code (PromQL) sub-mode: force queryLanguage to
   // 'promql'. Fires on fresh stream selection and when switching back from
   // Builder. Clears a stale SQL body so the editor opens empty.
   useEffect(() => {
     if (
       isAlerting &&
-      isMetricsStream &&
+      usesPromqlFlow &&
       selectedStream?.value &&
       metricsAlertMode === 'code' &&
       query.queryLanguage !== 'promql'
@@ -729,7 +790,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         monitorMetricType: undefined,
       });
     }
-  }, [isAlerting, isMetricsStream, selectedStream?.value, metricsAlertMode, query.queryLanguage]);
+  }, [isAlerting, usesPromqlFlow, selectedStream?.value, metricsAlertMode, query.queryLanguage]);
 
   // Metrics-dataset alert in Builder sub-mode: backfill monitor SQL when the
   // text is empty or still PromQL, so /eval never fires with a mismatched
@@ -737,7 +798,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
   useEffect(() => {
     if (
       isAlerting &&
-      isMetricsStream &&
+      usesPromqlFlow &&
       selectedStream?.value &&
       metricsAlertMode === 'builder' &&
       (query.queryLanguage !== 'sql' || !query.queryText || !query.queryText.trim())
@@ -753,19 +814,20 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         queryLanguage: 'sql',
       });
     }
-  }, [isAlerting, isMetricsStream, selectedStream?.value, metricsAlertMode, query.queryLanguage, fieldTypeMap]);
+  }, [isAlerting, usesPromqlFlow, selectedStream?.value, metricsAlertMode, query.queryLanguage, fieldTypeMap]);
 
-  // Backfill default SQL for non-metrics monitor alerts (logs / traces) if
-  // queryText is still empty after the telemetry type has resolved. Without
+  // Backfill default SQL for OSS metrics, logs, and traces alerts after the
+  // telemetry type has resolved. Without
   // this, Grafana's /eval fires with an empty query and the backend returns
   // 500. The user can still override by picking a field / aggregate.
   useEffect(() => {
     if (
       isAlerting &&
       telemetryType !== undefined &&
-      !isMetricsStream &&
+      !usesPromqlFlow &&
       selectedStream?.value &&
-      (!query.queryText || !query.queryText.trim())
+      query.queryLanguage !== 'promql' &&
+      (query.queryLanguage !== 'sql' || !query.queryText || !query.queryText.trim())
     ) {
       const field = query.monitorField ?? ALL_ROWS_VALUE;
       const agg = query.monitorAggregate ?? 'COUNT';
@@ -778,7 +840,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         queryLanguage: 'sql',
       });
     }
-  }, [isAlerting, telemetryType, isMetricsStream, selectedStream?.value, fieldTypeMap]);
+  }, [isAlerting, telemetryType, usesPromqlFlow, selectedStream?.value, fieldTypeMap]);
 
   // Monitor field options: "All rows (*)" + all non-internal fields
   const monitorFieldOptions = useMemo(() => {
@@ -813,12 +875,20 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
   return (
     <div className={styles.wrapper}>
       {/* Dataset Info Sidebar */}
-      {!isAlerting && selectedStream?.value && editorMode !== 'promql' && !isMetricsStream && (
+      {!isAlerting && selectedStream?.value && editorMode !== 'promql' && !usesPromqlFlow && (
         <StreamInfoPanel fieldNames={fieldNames} fieldTypeMap={fieldTypeMap} stats={stats} />
       )}
 
       {/* Main Query Area */}
       <div className={styles.mainArea}>
+        {hasUnsupportedSavedPromql && (
+          <Alert title="PromQL is unavailable in Parseable OSS" severity="warning">
+            <div>This saved PromQL query was preserved. Replace it with SQL before running it.</div>
+            <Button size="sm" variant="secondary" onClick={replaceUnsupportedPromqlWithSql}>
+              Replace with SQL
+            </Button>
+          </Alert>
+        )}
         {/* Top bar: Dataset select + Mode toggle */}
         <div className={styles.topBar}>
           <InlineField label="Dataset" labelWidth={8}>
@@ -849,7 +919,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
             )}
             {!isAlerting && (
               <RadioButtonGroup
-                options={isMetricsStream ? EXPLORE_METRICS_MODE_OPTIONS : EXPLORE_NON_METRICS_MODE_OPTIONS}
+                options={usesPromqlFlow ? EXPLORE_METRICS_MODE_OPTIONS : EXPLORE_NON_METRICS_MODE_OPTIONS}
                 value={editorMode}
                 onChange={onModeChange}
                 size="sm"
@@ -859,7 +929,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         </div>
 
         {/* Builder Mode — Logs/Traces SQL filter+column builder */}
-        {editorMode === 'builder' && selectedStream?.value && !isMetricsStream && (
+        {editorMode === 'builder' && selectedStream?.value && !usesPromqlFlow && !hasUnsupportedSavedPromql && (
           <div className={styles.builderArea}>
             {/* Filters */}
             <div className={styles.section}>
@@ -897,7 +967,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         )}
 
         {/* Builder Mode — Metrics Prometheus-style UI */}
-        {editorMode === 'builder' && selectedStream?.value && isMetricsStream && (
+        {editorMode === 'builder' && selectedStream?.value && usesPromqlFlow && (
           <div className={styles.builderArea}>
             <PromBuilder
               datasource={datasource}
@@ -915,7 +985,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         )}
 
         {/* Monitor Mode — Metrics datasets in Alerting: Builder / Code toggle. */}
-        {editorMode === 'monitor' && selectedStream?.value && isMetricsStream && (
+        {editorMode === 'monitor' && selectedStream?.value && usesPromqlFlow && (
           <div className={styles.builderArea}>
             <div className={styles.metricsToggleRow}>
               <RadioButtonGroup
@@ -1018,7 +1088,7 @@ export const QueryEditor: ComponentType<Props> = ({ datasource, onChange, onRunQ
         )}
 
         {/* Monitor Mode — Non-metrics streams */}
-        {editorMode === 'monitor' && selectedStream?.value && !isMetricsStream && (
+        {editorMode === 'monitor' && selectedStream?.value && !usesPromqlFlow && !hasUnsupportedSavedPromql && (
           <div className={styles.builderArea}>
             {/* Field + Aggregate row */}
             <div className={styles.monitorRow}>

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -63,11 +64,44 @@ var DatasourceOpts = datasource.ManageOpts{
 type Datasource struct {
 	settings backend.DataSourceInstanceSettings
 
-	httpClient *http.Client
+	httpClient  *http.Client
+	editionOnce sync.Once
+	ossEdition  bool
 }
 
 func (d *Datasource) Dispose() {
 	d.httpClient.CloseIdleConnections()
+}
+
+// isOSSEdition returns false only when Parseable explicitly reports an
+// Enterprise license. Errors and unknown/missing plans safely fall back to
+// OSS because PromQL endpoints are not available there.
+func (d *Datasource) isOSSEdition(ctx context.Context) bool {
+	d.editionOnce.Do(func() {
+		d.ossEdition = true
+		aboutURL, err := url2.JoinPath(d.settings.URL, "/api/v1/about")
+		if err != nil {
+			return
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, aboutURL, nil)
+		if err != nil {
+			return
+		}
+		resp, err := d.httpClient.Do(req)
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return
+		}
+		var about aboutResponse
+		if json.NewDecoder(resp.Body).Decode(&about) != nil {
+			return
+		}
+		d.ossEdition = !strings.HasPrefix(strings.ToLower(about.License.Plan), "enterprise")
+	})
+	return d.ossEdition
 }
 
 // CallResource proxies UI support requests through the same SDK HTTP client
@@ -193,6 +227,9 @@ func (d *Datasource) query(ctx context.Context, pCtx backend.PluginContext, quer
 	// Unified Alerting (which always runs through the backend) and by any
 	// future backend-served PromQL paths.
 	if grafanaQuery.QueryLanguage == "promql" {
+		if d.isOSSEdition(ctx) {
+			return backend.DataResponse{}, fmt.Errorf("PromQL is unavailable in Parseable OSS; edit this query and replace it with SQL")
+		}
 		return d.queryPromql(ctx, grafanaQuery, query.TimeRange)
 	}
 
@@ -248,30 +285,7 @@ func (d *Datasource) query(ctx context.Context, pCtx backend.PluginContext, quer
 	}
 	span.AddEvent("JSON response decoded")
 
-	values := make(map[string][]interface{})
-
-	for i, obj := range body {
-		for key, value := range obj {
-			if _, ok := values[key]; !ok {
-				values[key] = make([]interface{}, len(body))
-			}
-			values[key][i] = value
-		}
-	}
-
-	var fields []*data.Field
-	for key, value := range values {
-		fieldType := getGrafanaFieldType(value[0])
-		field := data.NewFieldFromFieldType(fieldType, len(value))
-		field.Name = key
-		for i, v := range value {
-			if v == nil {
-				continue
-			}
-			field.SetConcrete(i, v)
-		}
-		fields = append(fields, field)
-	}
+	fields := apiMetricsToFields(body)
 
 	frame := data.NewFrame(
 		"response",
@@ -284,6 +298,47 @@ func (d *Datasource) query(ctx context.Context, pCtx backend.PluginContext, quer
 	}
 	span.AddEvent("Frames created")
 	return dataResp, err
+}
+
+func apiMetricsToFields(body apiMetrics) []*data.Field {
+	values := make(map[string][]interface{})
+	for i, obj := range body {
+		for key, value := range obj {
+			if _, ok := values[key]; !ok {
+				values[key] = make([]interface{}, len(body))
+			}
+			values[key][i] = value
+		}
+	}
+
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	fields := make([]*data.Field, 0, len(keys))
+	for _, key := range keys {
+		value := values[key]
+		var sample interface{}
+		for _, candidate := range value {
+			if candidate != nil {
+				sample = candidate
+				break
+			}
+		}
+		fieldType := getGrafanaFieldType(sample)
+		field := data.NewFieldFromFieldType(fieldType, len(value))
+		field.Name = key
+		for i, v := range value {
+			if v == nil {
+				continue
+			}
+			field.SetConcrete(i, v)
+		}
+		fields = append(fields, field)
+	}
+	return fields
 }
 
 func getGrafanaFieldType(value interface{}) data.FieldType {
