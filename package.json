@@ -78,6 +78,7 @@
     "immutable": "5.2.1",
     "js-cookie": "3.0.8",
     "js-yaml": "4.3.2",
+    "parse5": "8.1.1",
     "serialize-javascript": "7.1.5",
     "uuid": "11.1.1",
     "websocket-driver": "0.8.3",
