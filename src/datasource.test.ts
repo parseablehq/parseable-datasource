@@ -27,6 +27,13 @@ describe('Parseable edition guards', () => {
     expect(datasource.doFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('classifies an OSS web UI HTML fallback as OSS', async () => {
+    const datasource = bareDataSource() as any;
+    datasource.doFetch = jest.fn(() => of({ data: '<!doctype html><html></html>' }));
+
+    await expect(datasource.isOssEdition()).resolves.toBe(true);
+  });
+
   it('classifies a missing PromQL route as OSS', async () => {
     const datasource = bareDataSource() as any;
     datasource.doFetch = jest.fn(() => throwError(() => ({ status: 404 })));
@@ -36,16 +43,21 @@ describe('Parseable edition guards', () => {
 
   it('classifies a non-404 PromQL response as Enterprise', async () => {
     const datasource = bareDataSource() as any;
-    datasource.doFetch = jest.fn(() => throwError(() => ({ status: 400 })));
+    datasource.doFetch = jest.fn(() => throwError(() => ({ status: 400, data: { status: 'error' } })));
 
     await expect(datasource.isOssEdition()).resolves.toBe(false);
   });
 
-  it('defaults to OSS when the PromQL probe cannot connect', async () => {
+  it('defaults to OSS and retries when the PromQL probe cannot connect', async () => {
     const datasource = bareDataSource() as any;
-    datasource.doFetch = jest.fn(() => throwError(() => new Error('unavailable')));
+    datasource.doFetch = jest
+      .fn()
+      .mockReturnValueOnce(throwError(() => new Error('unavailable')))
+      .mockReturnValueOnce(of({ data: { status: 'success' } }));
 
     await expect(datasource.isOssEdition()).resolves.toBe(true);
+    await expect(datasource.isOssEdition()).resolves.toBe(false);
+    expect(datasource.doFetch).toHaveBeenCalledTimes(2);
   });
 
   it('rejects a saved PromQL query on OSS before execution', async () => {

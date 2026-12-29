@@ -64,37 +64,56 @@ var DatasourceOpts = datasource.ManageOpts{
 type Datasource struct {
 	settings backend.DataSourceInstanceSettings
 
-	httpClient  *http.Client
-	editionOnce sync.Once
-	ossEdition  bool
+	httpClient *http.Client
+	editionMu  sync.Mutex
+	ossEdition *bool
 }
 
 func (d *Datasource) Dispose() {
 	d.httpClient.CloseIdleConnections()
 }
 
-// isOSSEdition detects whether the PromQL route exists. OSS returns 404;
-// Enterprise may return another status (for example 400 without query params).
+// isOSSEdition detects whether the PromQL route returns a Prometheus JSON response.
+// Some OSS versions serve the web UI with 200 OK for unknown routes, so status
+// alone cannot distinguish OSS from Enterprise.
 // Transport failures safely fall back to OSS.
 func (d *Datasource) isOSSEdition(ctx context.Context) bool {
-	d.editionOnce.Do(func() {
-		d.ossEdition = true
-		promqlURL, err := url2.JoinPath(d.settings.URL, "/prometheus/api/v1/query")
-		if err != nil {
-			return
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, promqlURL, nil)
-		if err != nil {
-			return
-		}
-		resp, err := d.httpClient.Do(req)
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-		d.ossEdition = resp.StatusCode == http.StatusNotFound
-	})
-	return d.ossEdition
+	d.editionMu.Lock()
+	defer d.editionMu.Unlock()
+	if d.ossEdition != nil {
+		return *d.ossEdition
+	}
+
+	// Fail safe for this request, but leave the result uncached so a later
+	// request can retry after a transient failure.
+	ossEdition := true
+	promqlURL, err := url2.JoinPath(d.settings.URL, "/prometheus/api/v1/query")
+	if err != nil {
+		return ossEdition
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, promqlURL, nil)
+	if err != nil {
+		return ossEdition
+	}
+	resp, err := d.httpClient.Do(req)
+	if err != nil {
+		return ossEdition
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		d.ossEdition = &ossEdition
+		return ossEdition
+	}
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return ossEdition
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ossEdition
+	}
+	ossEdition = !json.Valid(body)
+	d.ossEdition = &ossEdition
+	return ossEdition
 }
 
 // CallResource proxies UI support requests through the same SDK HTTP client

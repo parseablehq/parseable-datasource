@@ -16,18 +16,21 @@ func TestIsOSSEdition(t *testing.T) {
 	tests := []struct {
 		name    string
 		status  int
+		body    string
 		wantOSS bool
 	}{
-		{name: "route exists", status: http.StatusOK, wantOSS: false},
-		{name: "route exists but request invalid", status: http.StatusBadRequest, wantOSS: false},
+		{name: "route exists", status: http.StatusOK, body: `{"status":"success"}`, wantOSS: false},
+		{name: "route exists but request invalid", status: http.StatusBadRequest, body: `{"status":"error"}`, wantOSS: false},
 		{name: "route missing", status: http.StatusNotFound, wantOSS: true},
-		{name: "route server error", status: http.StatusInternalServerError, wantOSS: false},
+		{name: "OSS web UI fallback", status: http.StatusOK, body: `<!doctype html><html></html>`, wantOSS: true},
+		{name: "non-JSON server error", status: http.StatusInternalServerError, body: `server error`, wantOSS: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
 			}))
 			defer server.Close()
 
@@ -47,6 +50,7 @@ func TestIsOSSEditionCachesResult(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"status":"error"}`))
 	}))
 	defer server.Close()
 
@@ -58,6 +62,32 @@ func TestIsOSSEditionCachesResult(t *testing.T) {
 	datasource.isOSSEdition(context.Background())
 	if calls.Load() != 1 {
 		t.Fatalf("PromQL endpoint called %d times, want 1", calls.Load())
+	}
+}
+
+func TestIsOSSEditionRetriesAfterTransportFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success"}`))
+	}))
+	client := server.Client()
+	server.Close()
+
+	datasource := &Datasource{
+		settings:   backend.DataSourceInstanceSettings{URL: server.URL},
+		httpClient: client,
+	}
+	if got := datasource.isOSSEdition(context.Background()); !got {
+		t.Fatalf("isOSSEdition() after transport failure = %v, want true", got)
+	}
+
+	recovered := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success"}`))
+	}))
+	defer recovered.Close()
+	datasource.settings.URL = recovered.URL
+	datasource.httpClient = recovered.Client()
+	if got := datasource.isOSSEdition(context.Background()); got {
+		t.Fatalf("isOSSEdition() after recovery = %v, want false", got)
 	}
 }
 
@@ -95,6 +125,7 @@ func TestQueryAllowsPromQLOnEnterprise(t *testing.T) {
 		switch r.URL.Path {
 		case "/prometheus/api/v1/query":
 			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":"error"}`))
 		case "/prometheus/api/v1/query_range":
 			prometheusCalls.Add(1)
 			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]}}`))
