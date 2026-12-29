@@ -1,9 +1,11 @@
 # Changelog
 
-## [v2.1.4](https://github.com/parseablehq/parseable-datasource/tree/v2.1.4) (2026-12-18)
+## [v2.1.4](https://github.com/parseablehq/parseable-datasource/tree/v2.1.4) (2026-12-29)
 
 [Full Changelog](https://github.com/parseablehq/parseable-datasource/compare/v2.1.3...v2.1.4)
 
+- fix: pin parse5 to patched 8.1.1 [\#74](https://github.com/parseablehq/parseable-datasource/pull/74) ([praveen5959](https://github.com/praveen5959))
+- fix: correct Parseable edition detection and retry failed edition checks [\#73](https://github.com/parseablehq/parseable-datasource/pull/73) ([praveen5959](https://github.com/praveen5959))
 - fix: align Go version with Grafana plugin validator [\#72](https://github.com/parseablehq/parseable-datasource/pull/72) ([praveen5959](https://github.com/praveen5959))
 - fix: update Go toolchain and dependencies for vulnerability checks [\#71](https://github.com/parseablehq/parseable-datasource/pull/71) ([praveen5959](https://github.com/praveen5959))
 - chore\(deps\): upgrade vulnerable and outdated dependencies [\#70](https://github.com/parseablehq/parseable-datasource/pull/70) ([praveen5959](https://github.com/praveen5959))
