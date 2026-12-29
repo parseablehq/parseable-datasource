@@ -14,7 +14,7 @@ import {
   MetricFindValue,
   UserStorage,
 } from '@grafana/data';
-import { lastValueFrom, of, Observable } from 'rxjs';
+import { lastValueFrom, of, Observable, throwError } from 'rxjs';
 import { catchError, map, mergeMap } from 'rxjs/operators';
 import { isArray, isNull } from 'lodash';
 
@@ -35,6 +35,10 @@ import { parseType } from './utils/fieldTypes';
 import { sanitizeSql } from './utils/sqlNormalize';
 import { recordPromqlQuery } from './utils/promqlHistory';
 import { buildPdcTarget } from './utils/pdc';
+
+function isJsonResponse(data: unknown): boolean {
+  return data !== null && typeof data === 'object';
+}
 
 export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptions> {
   url: string;
@@ -839,17 +843,33 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
     if (!this.ossEditionPromise) {
       this.ossEditionPromise = lastValueFrom(
         this.doFetch({
-          // No query parameters needed: only route availability matters.
-          // Enterprise may return 400, while OSS returns 404.
+          // Some OSS versions return the web UI as HTML with 200 OK here.
+          // Enterprise returns Prometheus JSON (including for a 400 response).
           url: this.url + '/prometheus/api/v1/query',
           method: 'GET',
         }).pipe(
-          map(() => false),
-          catchError((err) => of(err?.status === 404 || err?.status === undefined))
+          map((response) => !isJsonResponse(response.data)),
+          catchError((err) => {
+            if (err?.status === 404) {
+              return of(true);
+            }
+            if (err?.status >= 400 && err.status < 500 && isJsonResponse(err.data)) {
+              return of(false);
+            }
+            return throwError(() => err);
+          })
         )
       );
     }
-    return this.ossEditionPromise;
+    const probe = this.ossEditionPromise;
+    try {
+      return await probe;
+    } catch {
+      if (this.ossEditionPromise === probe) {
+        this.ossEditionPromise = undefined;
+      }
+      return true;
+    }
   }
 
   async getStreamInfo(streamName: string): Promise<StreamInfoResponse> {
